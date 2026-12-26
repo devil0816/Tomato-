@@ -1,0 +1,35 @@
+{
+  "name": "tomato-dispatch-backend",
+  "version": "1.0.0",
+  "description": "Real-time food delivery dispatch, location ingestion, payments, live SSE tracking, and grounded AI support backend for Tomato.",
+  "main": "dist/src/server.js",
+  "scripts": {
+    "build": "tsc && node -e \"const fs=require('fs'); fs.mkdirSync('dist/src/db',{recursive:true}); fs.copyFileSync('src/db/schema.sql','dist/src/db/schema.sql');\"",
+    "start": "node dist/src/server.js",
+    "dev": "tsx watch src/server.ts",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "test:unit": "tsx --test tests/*.test.ts",
+    "simulate": "tsx scripts/simulate.ts"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "ioredis": "^5.6.1",
+    "jsonwebtoken": "^9.0.2",
+    "swagger-ui-express": "^5.0.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.9",
+    "@types/node": "^22.13.10",
+    "@types/swagger-ui-express": "^4.1.8",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

@@ -1,0 +1,37 @@
+services:
+  api:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      NODE_ENV: production
+      DB_PATH: /app/data/tomato.db
+      JWT_SECRET: change_me_in_production_jwt_secret
+      PAYMENT_WEBHOOK_SECRET: whsec_aiopen_r2_test
+      ENABLE_EVAL_HOOKS: "true"
+      DISPATCH_INITIAL_RADIUS_KM: "5"
+      DISPATCH_MAX_RADIUS_KM: "20"
+      OFFER_TIMEOUT_MS: "30000"
+      RIDER_OFFLINE_AFTER_MS: "60000"
+      BATCHING_ENABLED: "true"
+      RATE_LIMIT_ENABLED: "true"
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - tomato_data:/app/data
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+volumes:
+  tomato_data:
+  redis_data:

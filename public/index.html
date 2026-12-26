@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tomato Dispatch Ops Console</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #171a21;
+      --border: #262b36;
+      --text: #e8ecf1;
+      --muted: #8b95a7;
+      --accent: #ff5a36;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 28px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+    h1 { margin: 0; font-size: 20px; letter-spacing: 0.2px; }
+    .links a {
+      color: var(--text); text-decoration: none; border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 8px; font-size: 13px; margin-left: 8px;
+      background: var(--panel);
+    }
+    .links a.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px; margin-bottom: 24px;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .val { font-size: 28px; font-weight: 700; margin-top: 8px; }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+      margin-bottom: 18px;
+    }
+    .panel h2 { margin: 0 0 12px; font-size: 15px; }
+    pre {
+      background: #0b0d11; border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; overflow: auto; font-size: 12px; color: #cbd5e1; max-height: 260px;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    input {
+      background: #0b0d11; border: 1px solid var(--border); color: var(--text);
+      padding: 9px 12px; border-radius: 8px; font-size: 13px; flex: 1; min-width: 220px;
+    }
+    button {
+      background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+      padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>Tomato Dispatch Backend</h1>
+      </div>
+      <div class="links">
+        <a href="/health">Health</a>
+        <a href="/api/ops/metrics">Metrics JSON</a>
+        <a href="/openapi.json">OpenAPI Spec</a>
+        <a class="primary" href="/docs">Swagger UI (/docs)</a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card"><div class="label">Online Riders</div><div class="val" id="onlineRiders">-</div></div>
+      <div class="card"><div class="label">Surge Multiplier</div><div class="val" id="surge">-</div></div>
+      <div class="card"><div class="label">Dispatch p50 / p95</div><div class="val" id="latency">-</div></div>
+      <div class="card"><div class="label">Double Assignments</div><div class="val ok" id="doubleAssign">-</div></div>
+      <div class="card"><div class="label">Over-Capacity Riders</div><div class="val ok" id="overCap">-</div></div>
+      <div class="card"><div class="label">Batched Assignments</div><div class="val" id="batched">-</div></div>
+    </div>
+
+    <div class="panel">
+      <h2>Live Order SSE Stream Inspector</h2>
+      <div class="row" style="margin-bottom: 12px;">
+        <input id="orderId" placeholder="Order ID (e.g. ord_...)" />
+        <input id="jwtToken" placeholder="Bearer JWT token" />
+        <button onclick="connectStream()">Subscribe SSE</button>
+      </div>
+      <pre id="streamLog">Waiting for subscription...</pre>
+    </div>
+
+    <div class="panel">
+      <h2>Orders by Status &amp; Dispatch Counters</h2>
+      <table>
+        <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+        <tbody id="metricsBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let es = null;
+    async function refresh() {
+      try {
+        const res = await fetch('/api/ops/metrics');
+        const m = await res.json();
+        document.getElementById('onlineRiders').textContent = m.location_store.online_riders;
+        document.getElementById('surge').textContent = m.surge.multiplier.toFixed(2) + 'x (' + m.surge.level + ')';
+        document.getElementById('latency').textContent = m.dispatch.latency.p50_ms + ' / ' + m.dispatch.latency.p95_ms + 'ms';
+        const da = m.invariants.double_assigned_orders;
+        const oc = m.invariants.over_capacity_riders;
+        document.getElementById('doubleAssign').textContent = da;
+        document.getElementById('doubleAssign').className = 'val ' + (da === 0 ? 'ok' : 'warn');
+        document.getElementById('overCap').textContent = oc;
+        document.getElementById('overCap').className = 'val ' + (oc === 0 ? 'ok' : 'warn');
+        document.getElementById('batched').textContent = m.dispatch.batched_assignments;
+
+        const rows = [
+          ['Orders by status', JSON.stringify(m.orders_by_status)],
+          ['Queue depth', m.dispatch.queue_depth],
+          ['Offers created / accepted / expired / rejected',
+            `${m.dispatch.offers_created} / ${m.dispatch.offers_accepted} / ${m.dispatch.offers_expired} / ${m.dispatch.offers_rejected}`],
+          ['Late accepts blocked', m.dispatch.late_accepts_blocked],
+          ['Double-assign races blocked', m.dispatch.double_assign_blocked],
+          ['Capacity conflicts blocked', m.dispatch.capacity_conflicts_blocked],
+          ['GPS pings ingested / DB rows flushed', `${m.location_store.pingsReceived} / ${m.location_store.rowsFlushed}`],
+        ];
+        document.getElementById('metricsBody').innerHTML = rows
+          .map(([k, v]) => `<tr><td>${k}</td><td><code>${v}</code></td></tr>`)
+          .join('');
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function connectStream() {
+      if (es) es.close();
+      const id = document.getElementById('orderId').value.trim();
+      const token = document.getElementById('jwtToken').value.trim();
+      const log = document.getElementById('streamLog');
+      if (!id || !token) { log.textContent = 'Enter both Order ID and JWT token.'; return; }
+      log.textContent = `Connecting to /api/orders/${id}/track ...\n`;
+      es = new EventSource(`/api/orders/${encodeURIComponent(id)}/track?token=${encodeURIComponent(token)}`);
+      ['snapshot','order.status','order.assigned','dispatch.offer_created','dispatch.offer_expired','rider.location','eta.update']
+        .forEach(evt => es.addEventListener(evt, e => {
+          log.textContent = `[${evt}] ${e.data}\n\n` + log.textContent.slice(0, 6000);
+        }));
+      es.onerror = () => {
+        log.textContent = `[error] SSE stream disconnected\n\n` + log.textContent.slice(0, 6000);
+      };
+    }
+
+    refresh();
+    setInterval(refresh, 2500);
+  </script>
+</body>
+</html>
