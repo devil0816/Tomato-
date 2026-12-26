@@ -184,3 +184,40 @@ docker compose up --build
 
 ### Render (Blueprint)
 This repo includes `render.yaml` preconfigured with `ENABLE_EVAL_HOOKS=true` and `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test`. Push to a **public GitHub repository** and connect it in Render.
+
+---
+
+## Test Logins & Actor Provisioning
+
+No hardcoded user accounts are required. Create fresh test actors with JWT tokens in one call:
+```bash
+curl -X POST https://tomato-wumu.onrender.com/api/eval/actors \
+  -H "Content-Type: application/json" \
+  -d '{"riders": 2, "restaurants": 1, "customers": 1, "near": {"lat": 28.6139, "lng": 77.209}, "rider_capacity": 2}'
+```
+Returns `{ "riders": [{"id", "token", "capacity"}], "restaurants": [{"id", "token"}], "customers": [{"id", "token"}] }`. You can also register/log in normally via `POST /api/auth/register` and `POST /api/auth/login` with roles `customer`, `restaurant`, `rider`, or `admin`.
+
+---
+
+## Feature Status
+
+| ID | Requirement | Status |
+| --- | --- | --- |
+| M1 | Auth & roles (JWT RBAC), Zod validation, consistent error envelope, `/docs` OpenAPI | Done |
+| M2 | Order state machine (`PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED` + cancel rules) & `Idempotency-Key` | Done |
+| M3 | High-frequency rider locations (O(1) spatial grid, write-behind batching, 60s offline expiry, optional Redis GEO) | Done |
+| M4 | Async queue dispatch, 30s timeout & fallback, late-accept rejection, atomic double-assignment & capacity safety | Done |
+| M5 | Live SSE tracking (`GET /api/orders/:id/track`) with dynamic ETA | Done |
+| M6 | Signed payment webhook (raw-body HMAC-SHA256, 300s replay guard, idempotency, payment gate before `ACCEPTED`) | Done |
+| M7 | Grounded AI support (`POST /api/support/ask`) via real tool calls + ops delay classification (`GET /api/ops/delays`) | Done |
+| G1 | Integration tests for auth, state machine, webhooks, SSE, AI support, and dispatch races (10/10 passing) | Done |
+| G2 | Simulator script (`scripts/simulate.ts`) verified at 300 orders / 100 moving riders | Done |
+| Bonus | 2-order route batching, real-time surge pricing/scoring, token-bucket rate limiting | Done |
+
+---
+
+## AI Usage Log
+
+- Used an AI coding assistant (Antigravity / Gemini) to scaffold the Express/TypeScript modules, SQLite schema, OpenAPI 3.1 spec, integration tests, simulator script, `Dockerfile`/`render.yaml`, and documentation.
+- Verified and debugged iteratively using `npm test` (10/10 passing), the 300-order/100-rider simulator (fixing stale-ping SQLite persistence, N+1 candidate lookups, sparse 20 km grid scans, and simulator `POST` accept calls), and live smoke + concurrency tests against `https://tomato-wumu.onrender.com/`.
+- AI support runtime (`POST /api/support/ask`) uses read-only live tool calls with deterministic grounded synthesis by default and optional Gemini synthesis when `GEMINI_API_KEY` is configured.

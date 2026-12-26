@@ -90,7 +90,37 @@ Safety is enforced across **three independent layers** so neither concurrent HTT
 - **Surge-aware scoring**: Real-time demand/supply ratio produces a `1.0x–2.5x` multiplier reflected in delivery fee, ETA traffic factor, and batch prioritization.
 - **Rate limiting**: Token-bucket limiter with separate budgets for general API requests and high-frequency location pings, returning `429` with `Retry-After` and `X-RateLimit-*` headers.
 
-## 10. Multi-Instance Evolution Path
+## 10. Key Data Model
+
+```mermaid
+erDiagram
+  users ||--o{ restaurants : owns
+  users ||--o| riders : profile
+  users ||--o{ orders : places
+  restaurants ||--o{ orders : prepares
+  riders ||--o{ orders : delivers
+  orders ||--o{ order_events : logs
+  orders ||--o{ dispatch_offers : offered_via
+  riders ||--o{ dispatch_offers : receives
+  orders ||--o{ payment_events : paid_by
+  orders ||--o{ delay_classifications : diagnosed_by
+  users ||--o{ idempotency_keys : scopes
+```
+
+Core tables in `src/db/schema.sql`: `users`, `restaurants`, `riders` (with `CHECK (active_orders >= 0 AND active_orders <= capacity)`), `orders`, `order_events`, `idempotency_keys`, `dispatch_offers` (with partial unique indexes ensuring at most one `PENDING` and one `ACCEPTED` offer per order), `payment_events` (PK on `event_id` for idempotency), `delay_classifications`, and `support_logs`.
+
+## 11. Key Trade-Offs
+
+| Decision | Benefit | Trade-Off |
+| --- | --- | --- |
+| SQLite WAL (`node:sqlite`) + `BEGIN IMMEDIATE` | Zero external services, zero native build errors, strict serialized writes for atomic dispatch | Single-writer node; multi-region/high-write scale requires migrating to PostgreSQL |
+| In-memory spatial grid + write-behind batch flush | O(1) GPS writes, sub-ms nearest-rider queries, avoids 200+ sync commits/sec | Unflushed pings (<1.5s) lost on hard crash; mitigated by optional Redis GEO mirror & graceful shutdown flush |
+| In-process async FIFO queue (`setImmediate` slices) | True async dispatch decoupled from HTTP request latency with zero broker setup | Not durable across process crashes by itself; mitigated by startup recovery of unassigned `READY` orders |
+| SSE over WebSockets | Simple unidirectional HTTP streaming, native browser `EventSource`, effortless proxy compatibility | No bidirectional rider-ping channel over the same socket (riders ping via `POST /api/riders/:id/location`) |
+| Auto-accept on `payment.succeeded` + idempotent re-accept | Works whether callers expect webhook to transition to `ACCEPTED` or subsequently call `status: ACCEPTED` | Slightly looser than requiring a separate manual accept step after payment |
+| Deterministic tool-calling fallback for AI support | Guaranteed zero-hallucination grounded answers even without external LLM API keys/latency | Less conversational phrasing than when `GEMINI_API_KEY` is configured |
+
+## 12. Multi-Instance Evolution Path
 
 1. Replace SQLite with PostgreSQL (+ PostGIS) keeping the same constraints and `SELECT ... FOR UPDATE SKIP LOCKED` / conditional updates.
 2. Promote Redis from mirror to primary for GEO queries, heartbeat expiry, distributed dispatch queue (Redis Streams / BullMQ), and Pub/Sub fan-out across horizontally scaled SSE gateway pods.
